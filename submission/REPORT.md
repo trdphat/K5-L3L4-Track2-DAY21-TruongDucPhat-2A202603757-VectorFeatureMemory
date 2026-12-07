@@ -81,7 +81,9 @@ Halfvec đã đo ở pha Windows: index185,6 so với float32 371,1 MB, giảm k
 | rls-iterative | 1,000/0,9173; 6,769-7,639; H | 1,000/0,9083; 22,559-24,542; H | 1,000/1,0000; 2,603-4,535; B |
 | qdrant | 1,000/1,0000; 2,051-3,890; QH | 1,000/1,0000; 1,737-3,002; QE | 1,000/1,0000; 1,923-3,912; QE |
 
-**C1.** Nếu đi ANN rồi lọc: E[fill]≈min(10,40×share)/10≈0,3912/0,0416/0,008. Hai nhánh đầu đo0,391/0,045; RLS cũng lọc sau ANN. Nhánh khoảng1% chỉ nhận trung bình0,45 hàng cho top10. Không dòng lạ vẫn có thể hỏng chất lượng. Nhánh95 có358 điểm, planner lấy btree rồi tính/sort exact nên fill=recall1; công thức ANN không áp dụng.
+**C1.** Khi HNSW tìm ứng viên trước rồi mới lọc theo nhánh, có thể lấy `ef=40` để ước lượng số ứng viên. Giả sử tỷ lệ của nhánh trong nhóm ứng viên gần bằng tỷ lệ trong bảng, fill cho top 10 xấp xỉ `min(10, 40 × share) / 10`. Với nhánh 18 chiếm 1,04%, phép tính cho `40 × 0,0104 = 0,416` hàng đúng nhánh trên mỗi truy vấn, tức fill khoảng 0,0416. Cả hai lượt đo đều cho fill 0,045, tương đương trung bình 0,45 hàng đúng nhánh trong 10 hàng yêu cầu. RLS dùng cùng đường HNSW và cho cùng mức fill. `foreign_rows=0` cho thấy kết quả trả về đúng nhánh, còn recall 0,0447 cho thấy phần lớn hàng đúng trong top 10 bị bỏ sót. Xem các dòng 51, 55, 72 và 76 trong [branch.csv](../results/branch.csv).
+
+Áp dụng cùng phép tính cho nhánh 1 cho fill ước lượng 0,3912, gần với mức 0,391 đo được. Với nhánh 95, phép tính trên sẽ cho 0,008 nếu dùng HNSW. Planner thực tế dùng B-tree để lọc 358 điểm rồi tính và sắp xếp khoảng cách chính xác, nên fill và recall đều bằng 1. Xem các dòng 44, 58, 65 và 79 trong [branch.csv](../results/branch.csv).
 
 **C2.** Exact-btree ở branch 18 p99 2,160-2,332 ms; branch 1 9,224-11,117 ms, đều dưới 25 trong thí nghiệm. Đề xuất exact-first với tập lọc nhỏ; khi lớn hơn, đo lại ANN iterative/partition theo matched-count và SLO. Đường exact-btree này chạy superuser; không suy latency/độ an toàn của ứng dụng có RLS chỉ từ nó.
 
@@ -129,8 +131,8 @@ Erasure lag p99 **0,095 s**; insert 2995/3000, xóa 239/240 khách. Ratio=min(ha
 
 Năm lý do:
 
-1. Qdrant ef64 có recall0,9546 so ef32 chỉ0,9074 (sweep 52/51); chọn biên chất lượng thay vì sát0,90.
-2. QPS8client ở hai điểm2048,8/2075,4 gần nhau (sweep 52/51); chênh nhỏ cần đối chiếu B2, còn race16client bắt buộc phải kiểm mixed-load.
+1. Với cùng index Qdrant int8 và 8 client, `ef=32` đạt recall 0,9074, cao hơn ngưỡng 0,90 đúng 0,74 điểm phần trăm. `ef=64` đạt 0,9546, cao hơn ngưỡng 5,46 điểm phần trăm. Đây là lý do ưu tiên `ef=64` dù QPS đo được giảm từ 2.075,4 xuống 2.048,8, khoảng 1,3%. Xem dòng 51–52 trong [sweep.csv](../results/sweep.csv).
+2. Lượt diễn tập `ef=64` với 16 client và tải đọc, chèn, xóa đạt recall 0,9558, p99 21,21 ms và insert lag p99 0,112 s. Kết quả này cho thấy cấu hình đã chọn đạt các ngưỡng đó dưới tải của lượt diễn tập. Dữ liệu `ef=32` chỉ có ở phép đo đọc, nên hiệu năng của nó dưới tải đọc, chèn, xóa vẫn chưa được xác định. Xem [kết quả diễn tập](../results/churn-qd-int8-20261207-205704.json).
 3. RAM snapshot696,4 MB (sweep 52), race831,9 MB còn trong3 GiB; đổi lại giữ vector gốc để rescore và thêm một hệ thống vận hành.
 4. C nhánh khoảng1% post-filter fill0,045 nhưng Qdrant fill1/foreign0; vì vậy race không lọc không thay được hợp đồng tenant-filter.
 5. B3 m4/ef5 catch trung bình0,7969 khác m16/ef5 0,8760; recall race0,9525 không chứng nhận catch, cần kiểm nghiệp vụ riêng.
